@@ -1,0 +1,80 @@
+{
+  "expo": {
+    "name": "VoiceTask",
+    "slug": "voicetask",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": [
+      "voicetask",
+      "com.voicetask.app"
+    ],
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/icon.png",
+      "backgroundColor": "#0284C7",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.voicetask.app",
+      "infoPlist": {
+        "NSSpeechRecognitionUsageDescription": "日本語の音声入力をテキストへ変換するために音声認識を許可してください。",
+        "NSMicrophoneUsageDescription": "音声入力でタスクを登録するためにマイクへのアクセスを許可してください。"
+      }
+    },
+    "android": {
+      "package": "com.voicetask.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0284C7"
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.WAKE_LOCK"
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png",
+      "name": "VoiceTask",
+      "shortName": "VoiceTask",
+      "display": "standalone",
+      "themeColor": "#0284C7",
+      "backgroundColor": "#0B1120",
+      "lang": "ja"
+    },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "color": "#0284C7",
+          "defaultChannel": "voicetask-reminders"
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "音声入力でタスクを登録するためにマイクへのアクセスを許可してください。",
+          "speechRecognitionPermission": "日本語の音声入力をテキストへ変換するために音声認識を許可してください。",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox",
+            "com.google.android.as"
+          ]
+        }
+      ]
+    ],
+    "extra": {
+      "appName": "VoiceTask",
+      "eas": {
+        "projectId": "89eabe4b-9c58-4c08-be60-8362ff8b9552"
+      }
+    },
+    "owner": "gotejima"
+  }
+}

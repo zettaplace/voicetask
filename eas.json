@@ -1,0 +1,33 @@
+{
+  "cli": {
+    "version": ">= 14.0.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_MOCK_MODE": "false",
+        "EXPO_PUBLIC_AI_PROVIDER": "gemini",
+        "EXPO_PUBLIC_GEMINI_MODEL": "gemini-3.5-flash-lite",
+        "EXPO_PUBLIC_GOOGLE_TASK_LIST_ID": "@default",
+        "EXPO_PUBLIC_DEFAULT_REMINDER_EMAIL": "gotejima@gmail.com"
+      }
+    },
+    "production": {
+      "android": {
+        "buildType": "app-bundle"
+      }
+    }
+  }
+}
