@@ -1,5 +1,8 @@
 import { Platform } from 'react-native';
 
+/** 無音状態で自動終了するまでの待機時間（ミリ秒）: 8秒 */
+export const DEFAULT_VOICE_SILENCE_TIMEOUT_MS = 8000;
+
 export interface SpeechSessionCallbacks {
   onInterimResult: (transcript: string) => void;
   onFinalResult: (transcript: string) => void;
@@ -10,6 +13,13 @@ export interface SpeechSessionCallbacks {
 export interface SpeechSessionHandle {
   stop: () => void;
   mode: 'native_speech' | 'web_speech' | 'simulation';
+}
+
+export interface SpeechSessionOptions {
+  /** 無音待機時間（ミリ秒、デフォルト 8000ms = 8秒） */
+  silenceTimeoutMs?: number;
+  /** シミュレーション用デモテキスト */
+  demoSampleText?: string;
 }
 
 interface BrowserSpeechRecognition {
@@ -37,6 +47,7 @@ interface NativeSpeechModuleLike {
     lang: string;
     interimResults?: boolean;
     continuous?: boolean;
+    androidIntentOptions?: Record<string, unknown>;
   }) => void;
   stop: () => void;
   addListener: (
@@ -90,67 +101,181 @@ export function isLiveSpeechRecognitionAvailable(): boolean {
 // 後方互換エイリアス
 export const isNativeWebSpeechAvailable = isLiveSpeechRecognitionAvailable;
 
+function joinTranscriptParts(committed: string[], current: string): string {
+  const parts = [...committed, current.trim()].filter(Boolean);
+  return parts.join(' ').trim();
+}
+
 /**
  * 日本語音声認識セッションを開始します。
- * - Android / iOS APK: expo-speech-recognition によるネイティブリアルタイム日本語音声認識
- * - Web ブラウザ（Chrome / Edge）: Web Speech API でリアルタイム音声認識
+ * - Android / iOS APK: expo-speech-recognition による連続認識 + 無音8秒待機（OS側の早期終了時も自動再開）
+ * - Web ブラウザ（Chrome / Edge）: Web Speech API 連続認識 + 無音8秒待機
  * - その他（Expo Go・デモ発話指定時）: サンプル音声ストリーミングへ安全にフォールバック
  */
 export function startJapaneseSpeechRecognition(
   callbacks: SpeechSessionCallbacks,
-  demoSampleText?: string
+  demoSampleTextOrOptions?: string | SpeechSessionOptions
 ): SpeechSessionHandle {
+  const options: SpeechSessionOptions =
+    typeof demoSampleTextOrOptions === 'string'
+      ? { demoSampleText: demoSampleTextOrOptions }
+      : demoSampleTextOrOptions ?? {};
+
+  const silenceTimeoutMs = options.silenceTimeoutMs ?? DEFAULT_VOICE_SILENCE_TIMEOUT_MS;
+  const demoSampleText = options.demoSampleText;
+
   // 1) Android / iOS ネイティブ音声認識（APK 実機）
   const nativeMod = !demoSampleText ? getNativeSpeechModule() : null;
   if (nativeMod) {
-    let latestTranscript = '';
+    const committedSegments: string[] = [];
+    let currentInterim = '';
     let finished = false;
+    let userStopped = false;
+    let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+    let restartTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastActivityAt = Date.now();
     const subscriptions: Array<{ remove: () => void }> = [];
 
+    const clearTimers = () => {
+      if (silenceTimer) {
+        clearTimeout(silenceTimer);
+        silenceTimer = null;
+      }
+      if (restartTimer) {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+      }
+    };
+
     const cleanup = () => {
+      clearTimers();
       while (subscriptions.length > 0) {
         subscriptions.pop()?.remove();
       }
     };
 
+    const getCombinedText = () => joinTranscriptParts(committedSegments, currentInterim);
+
     const finishOnce = (emitFinal: boolean) => {
       if (finished) return;
       finished = true;
+      userStopped = true;
       cleanup();
-      if (emitFinal && latestTranscript) {
-        callbacks.onFinalResult(latestTranscript);
+      const combined = getCombinedText();
+      if (emitFinal && combined) {
+        callbacks.onFinalResult(combined);
+      } else if (emitFinal && !combined) {
+        callbacks.onError('音声が検出されませんでした。もう一度マイクをタップしてお話しください。');
       }
       callbacks.onEnd();
     };
 
+    const resetSilenceTimer = () => {
+      lastActivityAt = Date.now();
+      if (silenceTimer) clearTimeout(silenceTimer);
+      silenceTimer = setTimeout(() => {
+        if (finished) return;
+        userStopped = true;
+        try {
+          nativeMod.stop();
+        } catch {
+          // ignore
+        }
+        finishOnce(true);
+      }, silenceTimeoutMs);
+    };
+
+    const startNativeSession = () => {
+      if (finished || userStopped) return;
+      try {
+        nativeMod.start({
+          lang: 'ja-JP',
+          interimResults: true,
+          continuous: true,
+          androidIntentOptions: {
+            EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS: silenceTimeoutMs,
+            EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS: Math.max(
+              4000,
+              silenceTimeoutMs - 2000
+            ),
+            EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS: silenceTimeoutMs,
+          },
+        });
+      } catch (err) {
+        callbacks.onError(
+          `音声認識を開始できませんでした: ${err instanceof Error ? err.message : '不明なエラー'}`
+        );
+        finishOnce(false);
+      }
+    };
+
+    const scheduleAutoRestartIfWithinWindow = () => {
+      if (finished || userStopped) return;
+      const elapsed = Date.now() - lastActivityAt;
+      if (elapsed >= silenceTimeoutMs - 300) {
+        finishOnce(true);
+        return;
+      }
+      if (restartTimer) clearTimeout(restartTimer);
+      restartTimer = setTimeout(() => {
+        if (!finished && !userStopped) {
+          startNativeSession();
+        }
+      }, 250);
+    };
+
     subscriptions.push(
       nativeMod.addListener('result', (rawEvent) => {
+        if (finished) return;
         const event = rawEvent as {
           isFinal?: boolean;
           results?: Array<{ transcript?: string }>;
         };
         const text = event.results?.[0]?.transcript?.trim() ?? '';
         if (!text) return;
-        latestTranscript = text;
-        callbacks.onInterimResult(text);
+
+        resetSilenceTimer();
         if (event.isFinal) {
-          finishOnce(true);
+          committedSegments.push(text);
+          currentInterim = '';
+        } else {
+          currentInterim = text;
         }
+        callbacks.onInterimResult(getCombinedText());
       }),
       nativeMod.addListener('error', (rawEvent) => {
+        if (finished) return;
         const event = rawEvent as { error?: string; message?: string };
         const code = event.error ?? 'unknown';
+
+        // 無音タイムアウト系の早期終了は、設定した8秒ウィンドウ内なら自動再開して待機を継続
+        if (code === 'no-speech' || code === 'speech-timeout') {
+          scheduleAutoRestartIfWithinWindow();
+          return;
+        }
+        if (code === 'aborted' && userStopped) {
+          return;
+        }
+
         if (code === 'not-allowed') {
           callbacks.onError('マイクと音声認識の権限が許可されていません。端末設定から許可してください。');
-        } else if (code === 'no-speech' || code === 'speech-timeout') {
-          callbacks.onError('音声が検出されませんでした。もう一度マイクをタップしてお話しください。');
         } else {
           callbacks.onError(`音声認識エラー (${code}): ${event.message || ''}`.trim());
         }
         finishOnce(false);
       }),
       nativeMod.addListener('end', () => {
-        finishOnce(true);
+        if (finished) return;
+        if (currentInterim) {
+          committedSegments.push(currentInterim);
+          currentInterim = '';
+        }
+        if (userStopped) {
+          finishOnce(true);
+          return;
+        }
+        // Android 側が早めにセッションを閉じた場合、残り無音待機時間内なら自動再開
+        scheduleAutoRestartIfWithinWindow();
       })
     );
 
@@ -163,11 +288,8 @@ export function startJapaneseSpeechRecognition(
           finishOnce(false);
           return;
         }
-        nativeMod.start({
-          lang: 'ja-JP',
-          interimResults: true,
-          continuous: false,
-        });
+        resetSilenceTimer();
+        startNativeSession();
       })
       .catch((err) => {
         callbacks.onError(
@@ -179,6 +301,7 @@ export function startJapaneseSpeechRecognition(
     return {
       mode: 'native_speech',
       stop: () => {
+        userStopped = true;
         try {
           nativeMod.stop();
         } catch {
@@ -189,60 +312,145 @@ export function startJapaneseSpeechRecognition(
     };
   }
 
-  // 2) Web Speech API（Chrome / Edge）
+  // 2) Web Speech API（Chrome / Edge）連続認識 + 無音8秒待機
   const Ctor = getBrowserSpeechRecognitionCtor();
   if (Ctor && !demoSampleText) {
     try {
-      const recognition = new Ctor();
-      recognition.lang = 'ja-JP';
-      recognition.continuous = false;
-      recognition.interimResults = true;
+      const committedSegments: string[] = [];
+      let currentInterim = '';
+      let finished = false;
+      let userStopped = false;
+      let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+      let restartTimer: ReturnType<typeof setTimeout> | null = null;
+      let lastActivityAt = Date.now();
+      let activeRecognition: BrowserSpeechRecognition | null = null;
 
-      let latestTranscript = '';
-
-      recognition.onresult = (event) => {
-        let combined = '';
-        let hasFinal = false;
-        for (let i = 0; i < event.results.length; i++) {
-          const item = event.results[i];
-          combined += item[0].transcript;
-          if (item.isFinal) hasFinal = true;
+      const clearTimers = () => {
+        if (silenceTimer) {
+          clearTimeout(silenceTimer);
+          silenceTimer = null;
         }
-        latestTranscript = combined.trim();
-        callbacks.onInterimResult(latestTranscript);
-        if (hasFinal && latestTranscript) {
-          callbacks.onFinalResult(latestTranscript);
+        if (restartTimer) {
+          clearTimeout(restartTimer);
+          restartTimer = null;
         }
       };
 
-      recognition.onerror = (event) => {
-        const code = event.error ?? 'unknown';
-        if (code === 'not-allowed') {
-          callbacks.onError('マイクへのアクセスが許可されていません。ブラウザ設定またはサンプル音声をお試しください。');
-        } else if (code === 'no-speech') {
+      const getCombinedText = () => joinTranscriptParts(committedSegments, currentInterim);
+
+      const finishOnce = (emitFinal: boolean) => {
+        if (finished) return;
+        finished = true;
+        userStopped = true;
+        clearTimers();
+        const combined = getCombinedText();
+        if (emitFinal && combined) {
+          callbacks.onFinalResult(combined);
+        } else if (emitFinal && !combined) {
           callbacks.onError('音声が検出されませんでした。もう一度お話しください。');
-        } else {
-          callbacks.onError(`音声認識エラー (${code})`);
-        }
-      };
-
-      recognition.onend = () => {
-        if (latestTranscript) {
-          callbacks.onFinalResult(latestTranscript);
         }
         callbacks.onEnd();
       };
 
-      recognition.start();
+      const resetSilenceTimer = () => {
+        lastActivityAt = Date.now();
+        if (silenceTimer) clearTimeout(silenceTimer);
+        silenceTimer = setTimeout(() => {
+          if (finished) return;
+          userStopped = true;
+          try {
+            activeRecognition?.stop();
+          } catch {
+            // ignore
+          }
+          finishOnce(true);
+        }, silenceTimeoutMs);
+      };
+
+      const startWebSession = () => {
+        if (finished || userStopped) return;
+        const recognition = new Ctor();
+        activeRecognition = recognition;
+        recognition.lang = 'ja-JP';
+        recognition.continuous = true;
+        recognition.interimResults = true;
+
+        let sessionFinal = '';
+
+        recognition.onresult = (event) => {
+          if (finished) return;
+          resetSilenceTimer();
+          let finals = '';
+          let interims = '';
+          for (let i = 0; i < event.results.length; i++) {
+            const item = event.results[i];
+            if (item.isFinal) {
+              finals += item[0].transcript;
+            } else {
+              interims += item[0].transcript;
+            }
+          }
+          sessionFinal = finals.trim();
+          currentInterim = [sessionFinal, interims.trim()].filter(Boolean).join(' ');
+          callbacks.onInterimResult(getCombinedText());
+        };
+
+        recognition.onerror = (event) => {
+          if (finished) return;
+          const code = event.error ?? 'unknown';
+          if (code === 'no-speech') {
+            return; // onend でウィンドウ内なら自動再開
+          }
+          if (code === 'aborted' && userStopped) {
+            return;
+          }
+          if (code === 'not-allowed') {
+            callbacks.onError('マイクへのアクセスが許可されていません。ブラウザ設定またはサンプル音声をお試しください。');
+          } else {
+            callbacks.onError(`音声認識エラー (${code})`);
+          }
+          finishOnce(false);
+        };
+
+        recognition.onend = () => {
+          if (finished) return;
+          if (currentInterim) {
+            committedSegments.push(currentInterim);
+            currentInterim = '';
+          }
+          if (userStopped) {
+            finishOnce(true);
+            return;
+          }
+          const elapsed = Date.now() - lastActivityAt;
+          if (elapsed >= silenceTimeoutMs - 300) {
+            finishOnce(true);
+            return;
+          }
+          if (restartTimer) clearTimeout(restartTimer);
+          restartTimer = setTimeout(() => {
+            if (!finished && !userStopped) {
+              startWebSession();
+            }
+          }, 200);
+        };
+
+        recognition.start();
+      };
+
+      resetSilenceTimer();
+      startWebSession();
 
       return {
         mode: 'web_speech',
         stop: () => {
+          userStopped = true;
           try {
-            recognition.stop();
+            activeRecognition?.stop();
           } catch {
             // ignore
           }
+          finishOnce(true);
         },
       };
     } catch {

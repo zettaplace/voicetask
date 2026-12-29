@@ -3,6 +3,7 @@ import { DEFAULT_REMINDER_CONFIG, Task } from '../../types/task';
 import {
   createGoogleTask,
   deleteGoogleTask,
+  fetchGoogleTasks,
   toGoogleTasksDueRFC3339,
   updateGoogleTask,
 } from './googleTasksService';
@@ -110,5 +111,42 @@ describe('Google Tasks API クライアント (googleTasksService)', () => {
     });
     expect(deleted).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('fetchGoogleTasks で Google Tasks 一覧を取得し正規化できる', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: 'remote-1',
+              title: 'Google側から追加したタスク',
+              notes: 'メモ',
+              due: '2026-12-30T00:00:00.000Z',
+              status: 'needsAction',
+              updated: '2026-12-29T01:00:00.000Z',
+            },
+            {
+              id: 'remote-2',
+              title: '削除済みタスク',
+              status: 'needsAction',
+              deleted: true,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const res = await fetchGoogleTasks({
+      accessToken: 'fake-token',
+      taskListId: '@default',
+      mockMode: false,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0].googleTaskId).toBe('remote-1');
+    expect(res.items[0].dueDate).toBe('2026-12-30');
+    expect(res.items[0].status).toBe('pending');
   });
 });

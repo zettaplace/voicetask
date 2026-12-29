@@ -248,7 +248,7 @@ export function VoiceInputSheet({ visible, onClose }: VoiceInputSheetProps) {
                 {isListening
                   ? sessionMode === 'simulation'
                     ? '音声認識シミュレーション中...（タップで停止）'
-                    : '聞き取り中... 話し終わったらタップ'
+                    : '聞き取り中（無音 8 秒まで待機・話し終わったらタップ）'
                   : 'マイクをタップして話しかける'}
               </Text>
             </View>

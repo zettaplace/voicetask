@@ -52,6 +52,7 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
     settings,
     deliveryLogs,
     theme,
+    isSyncingGoogle,
     updateSettings,
     triggerManualReminderCheck,
     resyncTasksToGoogle,
@@ -84,37 +85,64 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
   // モックの仮接続と実際の OAuth 接続を明確に区別
   const isActivelyConnected = settings.mockMode
     ? settings.googleConnected
-    : settings.googleConnected && Boolean(settings.googleAccessToken);
+    : settings.googleConnected &&
+      Boolean(settings.googleAccessToken || settings.googleRefreshToken);
 
   // Google OAuth 2.0 認証フック
-  // Web では明示的に origin を指定し、Android/iOS 実機では Google OAuth 公式のリダイレクト URI を自動利用
+  // Android/iOS 実機では access_type=offline を付けて refresh_token を取得し、常時自動同期を維持
   const [request, response, promptAsync] = Google.useAuthRequest({
     androidClientId: effectiveAndroidClientId || 'unconfigured-android-client-id',
     iosClientId: effectiveIosClientId || 'unconfigured-ios-client-id',
     webClientId: effectiveWebClientId || 'unconfigured-web-client-id',
     ...(webRedirectUri ? { redirectUri: webRedirectUri } : {}),
+    ...(Platform.OS !== 'web'
+      ? {
+          extraParams: {
+            access_type: 'offline',
+            prompt: 'consent',
+          },
+        }
+      : {}),
     scopes: GOOGLE_OAUTH_SCOPES,
   });
 
   useEffect(() => {
     if (response?.type === 'success' && response.authentication?.accessToken) {
-      const token = response.authentication.accessToken;
+      const auth = response.authentication;
+      const token = auth.accessToken;
+      const expiresInSec = typeof auth.expiresIn === 'number' ? auth.expiresIn : 3500;
+      const expiresAt = Date.now() + expiresInSec * 1000;
+      const refreshToken = auth.refreshToken ?? settings.googleRefreshToken ?? null;
+
       fetchGoogleUserEmail(token).then((email) => {
         updateSettings({
           mockMode: false,
           googleConnected: true,
           googleAccessToken: token,
+          googleRefreshToken: refreshToken,
+          googleTokenExpiresAt: expiresAt,
           googleAccountEmail: email ?? settings.googleAccountEmail,
           reminderEmail: email ?? settings.reminderEmail,
         });
-        showToast('Google アカウント（Tasks / Gmail）と連携しました');
+        showToast(
+          refreshToken
+            ? 'Google と常時自動同期で連携しました'
+            : 'Google アカウント（Tasks / Gmail）と連携しました'
+        );
       });
     } else if (response?.type === 'error') {
       showToast(
         `Google 認証エラー: ${response.error?.message || 'Client ID またはリダイレクトURIを確認してください'}`
       );
     }
-  }, [response, settings.googleAccountEmail, settings.reminderEmail, showToast, updateSettings]);
+  }, [
+    response,
+    settings.googleAccountEmail,
+    settings.googleRefreshToken,
+    settings.reminderEmail,
+    showToast,
+    updateSettings,
+  ]);
 
   const handleToggleMockMode = (val: boolean) => {
     if (!val && !settings.googleAccessToken) {
@@ -158,6 +186,8 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
       googleConnected: false,
       googleAccountEmail: null,
       googleAccessToken: null,
+      googleRefreshToken: null,
+      googleTokenExpiresAt: null,
     });
     showToast('Google 連携を解除しました');
   };
@@ -381,16 +411,30 @@ export function SettingsModal({ visible, onClose }: SettingsModalProps) {
               {!settings.mockMode && isActivelyConnected && (
                 <>
                   <Pressable
-                    onPress={resyncTasksToGoogle}
-                    style={[styles.secondaryBtn, { backgroundColor: theme.primarySoft }]}
+                    onPress={() => resyncTasksToGoogle({ silent: false })}
+                    disabled={isSyncingGoogle}
+                    style={[
+                      styles.secondaryBtn,
+                      {
+                        backgroundColor: theme.primarySoft,
+                        opacity: isSyncingGoogle ? 0.65 : 1,
+                      },
+                    ]}
                   >
-                    <Ionicons name="cloud-upload-outline" size={16} color={theme.primary} />
+                    <Ionicons name="sync-outline" size={16} color={theme.primary} />
                     <Text style={[styles.secondaryBtnText, { color: theme.primary }]}>
-                      未同期タスクを Google Tasks へ同期する
+                      {isSyncingGoogle
+                        ? 'Google Tasks と同期中...'
+                        : '今すぐ手動同期（通常は自動同期）'}
                     </Text>
                   </Pressable>
                   <Text style={[styles.itemSub, { color: theme.textMuted }]}>
-                    ※ 同期されたタスクは Google カレンダー左側の「マイカレンダー」→「ToDo リスト」にチェックを入れるとカレンダー上に表示されます。
+                    {settings.googleRefreshToken
+                      ? '自動同期 ON（トークン自動更新・起動時/復帰時/2分おき・操作時に自動同期）'
+                      : '起動時・復帰時・2分おき・操作時に自動同期します（Android 実機で再ログインするとトークン自動更新も有効になります）'}
+                    {settings.lastGoogleSyncAt
+                      ? `\n最終同期: ${new Date(settings.lastGoogleSyncAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}`
+                      : ''}
                   </Text>
                 </>
               )}

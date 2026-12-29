@@ -94,7 +94,9 @@ function HomeScreen() {
                 <Text style={[styles.emptyTitle, { color: theme.text }]}>
                   {filter === 'completed'
                     ? '完了したタスクはまだありません'
-                    : '未完了のタスクはありません'}
+                    : filter === 'urgent'
+                      ? '明日まで・期限超過のタスクはありません'
+                      : '未完了のタスクはありません'}
                 </Text>
                 <Text style={[styles.emptySub, { color: theme.textMuted }]}>
                   下の「音声でタスク追加」または「フリック」から、
@@ -174,9 +176,9 @@ const styles = StyleSheet.create({
     borderRightWidth: StyleSheet.hairlineWidth,
   },
   listContent: {
-    paddingHorizontal: 16,
-    paddingTop: 4,
-    paddingBottom: 24,
+    paddingHorizontal: 12,
+    paddingTop: 2,
+    paddingBottom: 16,
     flexGrow: 1,
   },
   centerBox: {

@@ -22,7 +22,19 @@ interface GoogleTaskApiResponse {
   notes?: string;
   due?: string;
   status: 'needsAction' | 'completed';
+  completed?: string;
   updated?: string;
+  deleted?: boolean;
+}
+
+export interface RemoteGoogleTaskItem {
+  googleTaskId: string;
+  title: string;
+  notes: string;
+  dueDate: string | null;
+  status: 'pending' | 'completed';
+  completedAt: string | null;
+  updatedAt: string | null;
 }
 
 /**
@@ -224,5 +236,69 @@ export async function deleteGoogleTask(
     return response.ok || response.status === 404;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Google Tasks API から現在のタスク一覧を取得します（双方向自動同期用）。
+ */
+export async function fetchGoogleTasks(
+  options: GoogleTasksClientOptions
+): Promise<{
+  ok: boolean;
+  items: RemoteGoogleTaskItem[];
+  unauthorized?: boolean;
+  errorMessage?: string;
+}> {
+  if (options.mockMode || !options.accessToken) {
+    return { ok: false, items: [] };
+  }
+
+  const listId = options.taskListId || '@default';
+  try {
+    const url = `${GOOGLE_TASKS_API_BASE}/lists/${encodeURIComponent(listId)}/tasks?showCompleted=true&showHidden=true&maxResults=100`;
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${options.accessToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      return {
+        ok: false,
+        items: [],
+        unauthorized: response.status === 401,
+        errorMessage: formatGoogleApiError(response.status, errorText, '取得'),
+      };
+    }
+
+    const data = (await response.json()) as { items?: GoogleTaskApiResponse[] };
+    const items: RemoteGoogleTaskItem[] = (data.items ?? [])
+      .filter((item) => !item.deleted && Boolean(item.title?.trim()))
+      .map((item) => {
+        const dueDate =
+          typeof item.due === 'string' && /^\d{4}-\d{2}-\d{2}/.test(item.due)
+            ? item.due.slice(0, 10)
+            : null;
+        return {
+          googleTaskId: item.id,
+          title: item.title.trim(),
+          notes: item.notes ?? '',
+          dueDate,
+          status: item.status === 'completed' ? 'completed' : 'pending',
+          completedAt: item.completed ?? null,
+          updatedAt: item.updated ?? null,
+        };
+      });
+
+    return { ok: true, items };
+  } catch (error) {
+    return {
+      ok: false,
+      items: [],
+      errorMessage: error instanceof Error ? error.message : 'Google Tasks 取得エラー',
+    };
   }
 }

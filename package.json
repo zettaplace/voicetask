@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "build:web": "expo export --platform web",
+    "build:web": "expo export --platform web && node scripts/postbuild-web.mjs",
     "build:android:apk": "npx eas-cli build --platform android --profile preview",
     "server:dev": "tsx watch server/src/index.ts",
     "server:start": "tsx server/src/index.ts"
@@ -29,7 +29,7 @@
     "expo-font": "~13.0.4",
     "expo-haptics": "~14.0.1",
     "expo-notifications": "~0.29.14",
-    "expo-speech-recognition": "^58.2.0",
+    "expo-speech-recognition": "^2.1.5",
     "expo-status-bar": "~2.0.1",
     "expo-system-ui": "~4.0.9",
     "expo-task-manager": "~12.0.6",

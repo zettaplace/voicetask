@@ -117,7 +117,16 @@ npm run build:android:apk
    - SHA-1 証明書フィンガープリント: 手順 1 でコピーした値
 3. 発行された **Android 用クライアント ID** を、スマホ上の VoiceTask「設定」画面に貼り付けて **「ログイン」** すれば完了です（`eas env:create` で `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` として焼き込むことも可能です）。
 
-#### B. ブラウザ（Web モバイルプレビュー）で即座に確認する
+#### B. Web アプリ（PWA）として公開し、スマホのホーム画面から使う（Vercel / Cloudflare Pages）
+Android アプリと同じ単一コードベースのまま、`git push` だけで常に最新版がスマホへ反映されます（APK の再ダウンロード不要）。
+
+1. GitHub にプライベートリポジトリを作成して `main` ブランチをプッシュします。
+2. [Vercel](https://vercel.com/) で GitHub リポジトリをインポートします（`vercel.json` によりビルドコマンド `npm run build:web`・出力先 `dist` が自動認識されます）。
+3. Vercel の **Environment Variables** に `.env` の `EXPO_PUBLIC_*`（`EXPO_PUBLIC_MOCK_MODE=false`, `EXPO_PUBLIC_AI_PROVIDER=gemini`, `EXPO_PUBLIC_GEMINI_API_KEY`, `EXPO_PUBLIC_GEMINI_MODEL=gemini-3.5-flash-lite`, `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, `EXPO_PUBLIC_DEFAULT_REMINDER_EMAIL`）を設定してデプロイします。
+4. 発行された `https://<your-app>.vercel.app` を Google Cloud Console の Web クライアント（「承認済みの JavaScript 生成元」および「承認済みのリダイレクト URI」）に 1 行追加します。
+5. スマホの Chrome で公開 URL を開き、メニューから **「ホーム画面に追加」** を選ぶとアプリとしてフルスクリーン起動できます。
+
+#### C. ローカルブラウザ（Web モバイルプレビュー）で即座に確認する
 ```bash
 npm run web
 ```

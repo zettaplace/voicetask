@@ -89,6 +89,9 @@ export interface AppSettings {
   googleConnected: boolean;
   googleAccountEmail: string | null;
   googleAccessToken: string | null;
+  googleRefreshToken: string | null;
+  googleTokenExpiresAt: number | null;
+  lastGoogleSyncAt: string | null;
   googleWebClientId: string;
   googleAndroidClientId: string;
   googleTaskListId: string;
